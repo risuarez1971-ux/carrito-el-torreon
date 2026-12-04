@@ -411,8 +411,8 @@ class DatabaseService {
             'mayor': producto.mayor,
             'minor': producto.minor,
             'prov': producto.prov.trim(),
-            'stock': 0,
-            'stock_minimo': 0,
+            'stock': producto.stock,
+            'stock_minimo': producto.stockMinimo,
           });
         }
       }
@@ -804,7 +804,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
             'Nuevos: ${resumen['nuevos']}\n'
             'A actualizar: ${resumen['actualizados']}\n\n'
             'Los productos que no estén en el archivo se conservarán. '
-            'El stock y el historial no se modificarán.',
+            'El stock y el historial de los productos existentes se conservarán.',
           ),
           actions: [
             TextButton(
