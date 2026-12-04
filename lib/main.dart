@@ -273,15 +273,150 @@ class DatabaseService {
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  static Future<void> insertarLote(List<Producto> productos) async {
-    final database = await db;
-    await database.transaction((txn) async {
-      final batch = txn.batch();
-      for (final prod in productos) {
-        batch.insert('productos', prod.toMap(),
-            conflictAlgorithm: ConflictAlgorithm.replace);
+  static Map<String, int> _resumenImportacion(
+    List<Map<String, dynamic>> existentes,
+    List<Producto> productos,
+  ) {
+    final porCodigo = <String, List<int>>{};
+    final porBarra = <String, List<int>>{};
+    for (final fila in existentes) {
+      final id = fila['id'] as int;
+      final codigo = (fila['codigo'] as String? ?? '').trim();
+      final barra = (fila['barra'] as String? ?? '').trim();
+      if (codigo.isNotEmpty) {
+        porCodigo.putIfAbsent(codigo, () => []).add(id);
       }
-      await batch.commit(noResult: true);
+      if (barra.isNotEmpty) {
+        porBarra.putIfAbsent(barra, () => []).add(id);
+      }
+    }
+
+    final codigosArchivo = <String>{};
+    final barrasArchivo = <String>{};
+    var nuevos = 0;
+    var actualizados = 0;
+
+    for (final producto in productos) {
+      final codigo = producto.codigo.trim();
+      final barra = producto.barra.trim();
+      if (producto.desc.trim().isEmpty ||
+          (codigo.isEmpty && barra.isEmpty)) {
+        throw Exception(
+          'Hay productos sin descripción o sin código identificador.',
+        );
+      }
+      if (codigo.isNotEmpty && !codigosArchivo.add(codigo)) {
+        throw Exception('El archivo contiene códigos internos duplicados: $codigo');
+      }
+      if (barra.isNotEmpty && !barrasArchivo.add(barra)) {
+        throw Exception('El archivo contiene códigos de barras duplicados: $barra');
+      }
+
+      final idsCodigo = codigo.isEmpty ? <int>[] : (porCodigo[codigo] ?? []);
+      final idsBarra = barra.isEmpty ? <int>[] : (porBarra[barra] ?? []);
+      if (idsCodigo.length > 1 || idsBarra.length > 1) {
+        throw Exception(
+          'Hay códigos duplicados en la base de datos. No se modificó nada. Código: $codigo / Barra: $barra',
+        );
+      }
+      if (idsCodigo.isNotEmpty &&
+          idsBarra.isNotEmpty &&
+          idsCodigo.first != idsBarra.first) {
+        throw Exception(
+          'El código interno y el de barras apuntan a productos distintos. No se modificó nada.',
+        );
+      }
+
+      if (idsCodigo.isNotEmpty || idsBarra.isNotEmpty) {
+        actualizados++;
+      } else {
+        nuevos++;
+      }
+    }
+
+    return {'nuevos': nuevos, 'actualizados': actualizados};
+  }
+
+  static Future<Map<String, int>> analizarImportacion(
+    List<Producto> productos,
+  ) async {
+    if (productos.isEmpty) {
+      throw Exception('El archivo no contiene productos válidos.');
+    }
+    final database = await db;
+    final existentes = await database.query('productos',
+        columns: ['id', 'codigo', 'barra']);
+    return _resumenImportacion(existentes, productos);
+  }
+
+  static Future<Map<String, int>> importarActualizarLote(
+    List<Producto> productos,
+  ) async {
+    if (productos.isEmpty) {
+      throw Exception('El archivo no contiene productos válidos.');
+    }
+    final database = await db;
+    return database.transaction((txn) async {
+      final existentes = await txn.query('productos');
+      final resumen = _resumenImportacion(existentes, productos);
+      final porCodigo = <String, List<Map<String, dynamic>>>{};
+      final porBarra = <String, List<Map<String, dynamic>>>{};
+      for (final fila in existentes) {
+        final codigo = (fila['codigo'] as String? ?? '').trim();
+        final barra = (fila['barra'] as String? ?? '').trim();
+        if (codigo.isNotEmpty) {
+          porCodigo.putIfAbsent(codigo, () => []).add(fila);
+        }
+        if (barra.isNotEmpty) {
+          porBarra.putIfAbsent(barra, () => []).add(fila);
+        }
+      }
+
+      for (final producto in productos) {
+        final codigo = producto.codigo.trim();
+        final barra = producto.barra.trim();
+        final filaCodigo =
+            codigo.isEmpty ? null : (porCodigo[codigo]?.first);
+        final filaBarra =
+            barra.isEmpty ? null : (porBarra[barra]?.first);
+        final existente = filaCodigo ?? filaBarra;
+
+        if (existente != null) {
+          final id = existente['id'] as int;
+          await txn.update(
+            'productos',
+            {
+              'codigo': codigo.isEmpty
+                  ? (existente['codigo'] as String? ?? '')
+                  : codigo,
+              'barra': barra.isEmpty
+                  ? (existente['barra'] as String? ?? '')
+                  : barra,
+              'desc': producto.desc.trim(),
+              'marca': producto.marca.trim(),
+              'mayor': producto.mayor,
+              'minor': producto.minor,
+              'prov': producto.prov.trim(),
+              // El stock y su mínimo se conservan durante una actualización.
+            },
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+        } else {
+          await txn.insert('productos', {
+            'codigo': codigo,
+            'barra': barra,
+            'desc': producto.desc.trim(),
+            'marca': producto.marca.trim(),
+            'mayor': producto.mayor,
+            'minor': producto.minor,
+            'prov': producto.prov.trim(),
+            'stock': 0,
+            'stock_minimo': 0,
+          });
+        }
+      }
+      return resumen;
     });
   }
 
@@ -619,47 +754,99 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
     );
     if (result == null) return;
 
-    final path = result.files.single.path!;
-    final ext = result.files.single.extension ?? '';
+    final path = result.files.single.path;
+    if (path == null || path.isEmpty) {
+      _notificar('No se pudo acceder al archivo seleccionado');
+      return;
+    }
+    final ext = (result.files.single.extension ?? '').toLowerCase();
 
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(width: 16),
-            Text('Procesando archivo...'),
-          ],
+    bool procesandoVisible = false;
+    void mostrarProcesando() {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const AlertDialog(
+          content: Row(
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(width: 16),
+              Text('Procesando archivo...'),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+      procesandoVisible = true;
+    }
+
+    void cerrarProcesando() {
+      if (procesandoVisible && mounted) {
+        Navigator.of(context).pop();
+        procesandoVisible = false;
+      }
+    }
 
     try {
+      mostrarProcesando();
       final productos = await compute(_parsearArchivo, _ParseArgs(path, ext));
-      await DatabaseService.eliminarTodos();
-      await DatabaseService.insertarLote(productos);
+      if (!mounted) return;
 
+      final resumen = await DatabaseService.analizarImportacion(productos);
+      cerrarProcesando();
+      if (!mounted) return;
+
+      final confirmar = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Confirmar importación'),
+          content: Text(
+            'Se encontraron ${productos.length} productos.\n\n'
+            'Nuevos: ${resumen['nuevos']}\n'
+            'A actualizar: ${resumen['actualizados']}\n\n'
+            'Los productos que no estén en el archivo se conservarán. '
+            'El stock y el historial no se modificarán.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Importar'),
+            ),
+          ],
+        ),
+      );
+      if (confirmar != true || !mounted) return;
+
+      mostrarProcesando();
+      final resultado =
+          await DatabaseService.importarActualizarLote(productos);
+      cerrarProcesando();
+      if (!mounted) return;
+
+      final total = await DatabaseService.contar();
+      _searchController.clear();
+      setState(() {
+        _queryActual = '';
+        _lista = [];
+        _totalCount = total;
+        _selectedId = null;
+        _offset = 0;
+        _hayMas = true;
+        _cargando = false;
+      });
+      await _cargarPagina(reset: true);
+      _notificar(
+        'Importación completa: ${resultado['nuevos']} nuevos y '
+        '${resultado['actualizados']} actualizados',
+      );
+    } catch (e, stack) {
+      cerrarProcesando();
+      debugPrint('ERROR IMPORTACIÓN: $e\n$stack');
       if (mounted) {
-        Navigator.of(context).pop();
-        _searchController.clear();
-        setState(() {
-          _queryActual = '';
-          _lista = [];
-          _totalCount = productos.length;
-          _selectedId = null;
-          _offset = 0;
-          _hayMas = false;
-          _cargando = false;
-        });
-        _notificar('${productos.length} productos importados');
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.of(context).pop();
-        _notificar('Error al procesar el archivo');
+        _notificar('No se importó ningún producto: $e');
       }
     }
   }
