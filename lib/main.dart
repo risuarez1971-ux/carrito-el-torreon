@@ -1057,6 +1057,44 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
     );
   }
 
+  // Dicta el valor de un campo del formulario sin modificar el código interno.
+  // El usuario puede revisar y corregir el texto antes de guardar.
+  Future<void> _dictarCampo(TextEditingController controller) async {
+    if (!_speechDisponible) {
+      _notificar('Micrófono no disponible');
+      return;
+    }
+
+    if (_escuchando) {
+      await _speech.stop();
+    }
+    if (mounted) setState(() => _escuchando = true);
+
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          if (!mounted) return;
+          controller.text = result.recognizedWords;
+          controller.selection = TextSelection.collapsed(
+            offset: controller.text.length,
+          );
+          if (result.finalResult) {
+            setState(() => _escuchando = false);
+          }
+        },
+        localeId: 'es_AR',
+        listenFor: const Duration(seconds: 10),
+        pauseFor: const Duration(seconds: 3),
+        cancelOnError: true,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _escuchando = false);
+        _notificar('No se pudo iniciar el reconocimiento de voz');
+      }
+    }
+  }
+
   void _notificar(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -1115,9 +1153,14 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                             controller: controllers['BARRA']!,
                             focusNode: nodes[0],
                             textInputAction: TextInputAction.next,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               labelText: 'Código de barras',
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: IconButton(
+                                tooltip: 'Dictar código de barras',
+                                icon: const Icon(Icons.mic),
+                                onPressed: () => _dictarCampo(controllers['BARRA']!),
+                              ),
                             ),
                             onSubmitted: (_) =>
                                 FocusScope.of(ctx).requestFocus(nodes[1]),
@@ -1238,7 +1281,15 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
             ? const TextInputType.numberWithOptions(decimal: true)
             : TextInputType.text,
         textInputAction: next != null ? TextInputAction.next : TextInputAction.done,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          suffixIcon: IconButton(
+            tooltip: 'Dictar $label',
+            icon: const Icon(Icons.mic),
+            onPressed: () => _dictarCampo(ctrl),
+          ),
+        ),
         onSubmitted: (_) {
           if (next != null) FocusScope.of(current.context!).requestFocus(next);
         },
