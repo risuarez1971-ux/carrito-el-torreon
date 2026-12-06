@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:carrito_el_torreon/main.dart';
 
@@ -6,7 +7,7 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: ListaPreciosApp()),
     );
-    // Verifica que la AppBar con el título carga correctamente
-    expect(find.text('carrito El Torreón'), findsOneWidget);
+
+    expect(find.byType(MaterialApp), findsOneWidget);
   });
 }

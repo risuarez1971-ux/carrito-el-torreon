@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
 
     <application
-        android:label="carrito_el_torreon"
+        android:label="carrito_el_torreon prueba"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
