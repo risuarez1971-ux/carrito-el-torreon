@@ -1161,10 +1161,12 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           setState(() => _escuchando = false);
         }
       },
-      localeId: 'es_AR',
-      listenFor: const Duration(seconds: 10),
-      pauseFor: const Duration(seconds: 3),
-      cancelOnError: true,
+      listenOptions: SpeechListenOptions(
+        localeId: 'es_AR',
+        listenFor: const Duration(seconds: 10),
+        pauseFor: const Duration(seconds: 3),
+        cancelOnError: true,
+      ),
     );
   }
 
@@ -1192,10 +1194,12 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           );
           if (result.finalResult) setState(() => _escuchando = false);
         },
-        localeId: 'es_AR',
-        listenFor: const Duration(seconds: 10),
-        pauseFor: const Duration(seconds: 3),
-        cancelOnError: true,
+        listenOptions: SpeechListenOptions(
+          localeId: 'es_AR',
+          listenFor: const Duration(seconds: 10),
+          pauseFor: const Duration(seconds: 3),
+          cancelOnError: true,
+        ),
       );
     } catch (e) {
       if (mounted) {
@@ -1226,7 +1230,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
 
     final Future<String> codigoFuturo = esNuevo
         ? DatabaseService.proximoCodigo()
-        : Future.value(existente?.codigo ?? '');
+        : Future.value(existente.codigo);
 
     showDialog(
       context: context,
@@ -2813,10 +2817,12 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           setState(() => _escuchando = false);
         }
       },
-      localeId: 'es_AR',
-      listenFor: const Duration(seconds: 10),
-      pauseFor: const Duration(seconds: 3),
-      cancelOnError: true,
+      listenOptions: SpeechListenOptions(
+        localeId: 'es_AR',
+        listenFor: const Duration(seconds: 10),
+        pauseFor: const Duration(seconds: 3),
+        cancelOnError: true,
+      ),
     );
   }
 
@@ -2844,10 +2850,12 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           );
           if (result.finalResult) setState(() => _escuchando = false);
         },
-        localeId: 'es_AR',
-        listenFor: const Duration(seconds: 10),
-        pauseFor: const Duration(seconds: 3),
-        cancelOnError: true,
+        listenOptions: SpeechListenOptions(
+          localeId: 'es_AR',
+          listenFor: const Duration(seconds: 10),
+          pauseFor: const Duration(seconds: 3),
+          cancelOnError: true,
+        ),
       );
     } catch (e) {
       if (mounted) {
