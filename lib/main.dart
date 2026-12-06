@@ -592,6 +592,114 @@ List<Producto> _parsearArchivo(_ParseArgs args) {
   return productos;
 }
 
+// Convierte números dictados en español a cifras antes de guardar.
+String _sinAcentos(String texto) => texto
+    .toLowerCase()
+    .replaceAll('á', 'a').replaceAll('é', 'e').replaceAll('í', 'i')
+    .replaceAll('ó', 'o').replaceAll('ú', 'u').replaceAll('ü', 'u');
+
+const Map<String, int> _digitosHablados = {
+  'cero': 0, 'uno': 1, 'un': 1, 'una': 1, 'dos': 2, 'tres': 3,
+  'cuatro': 4, 'cinco': 5, 'seis': 6, 'siete': 7, 'ocho': 8, 'nueve': 9,
+};
+
+const Map<String, int> _numerosEspanol = {
+  'cero': 0, 'un': 1, 'uno': 1, 'una': 1, 'dos': 2, 'tres': 3,
+  'cuatro': 4, 'cinco': 5, 'seis': 6, 'siete': 7, 'ocho': 8, 'nueve': 9,
+  'diez': 10, 'once': 11, 'doce': 12, 'trece': 13, 'catorce': 14,
+  'quince': 15, 'dieciseis': 16, 'diecisiete': 17, 'dieciocho': 18,
+  'diecinueve': 19, 'veinte': 20, 'veintiuno': 21, 'veintiun': 21,
+  'veintidos': 22, 'veintitres': 23, 'veinticuatro': 24,
+  'veinticinco': 25, 'veintiseis': 26, 'veintisiete': 27,
+  'veintiocho': 28, 'veintinueve': 29, 'treinta': 30,
+  'cuarenta': 40, 'cincuenta': 50, 'sesenta': 60, 'setenta': 70,
+  'ochenta': 80, 'noventa': 90, 'cien': 100, 'ciento': 100,
+  'doscientos': 200, 'trescientos': 300, 'cuatrocientos': 400,
+  'quinientos': 500, 'seiscientos': 600, 'setecientos': 700,
+  'ochocientos': 800, 'novecientos': 900,
+};
+
+int? _parsearNumeroEnPalabras(String texto) {
+  final palabras = _sinAcentos(texto)
+      .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+      .split(RegExp(r'\s+'))
+      .where((p) => p.isNotEmpty &&
+          !{'pesos', 'peso', 'unidades', 'unidad', 'y'}.contains(p))
+      .toList();
+  if (palabras.isEmpty) return null;
+  var total = 0;
+  var grupo = 0;
+  for (final palabra in palabras) {
+    final directo = int.tryParse(palabra);
+    if (directo != null) {
+      grupo += directo;
+      continue;
+    }
+    if (palabra == 'mil') {
+      total += (grupo == 0 ? 1 : grupo) * 1000;
+      grupo = 0;
+      continue;
+    }
+    if (palabra == 'millon' || palabra == 'millones') {
+      total += (grupo == 0 ? 1 : grupo) * 1000000;
+      grupo = 0;
+      continue;
+    }
+    final valor = _numerosEspanol[palabra];
+    if (valor == null) return null;
+    grupo += valor;
+  }
+  return total + grupo;
+}
+
+String _normalizarDictado(String texto,
+    {bool codigo = false, bool decimal = false}) {
+  final limpio = _sinAcentos(texto.trim());
+  if (limpio.isEmpty) return texto;
+
+  if (codigo) {
+    final tokens = limpio
+        .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (tokens.every((p) =>
+        int.tryParse(p) != null || _digitosHablados.containsKey(p))) {
+      return tokens.map((p) =>
+          _digitosHablados[p]?.toString() ?? p).join();
+    }
+    return texto;
+  }
+
+  final partes = limpio.split(RegExp(r'\s+(?:coma|con|punto)\s+'));
+  if (decimal && partes.length == 2) {
+    final entero = _parsearNumeroEnPalabras(partes[0]);
+    if (entero == null) return texto;
+    final fraccionTokens = partes[1]
+        .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    String? fraccion;
+    if (fraccionTokens.every((p) =>
+        int.tryParse(p) != null || _digitosHablados.containsKey(p))) {
+      fraccion = fraccionTokens.map((p) =>
+          _digitosHablados[p]?.toString() ?? p).join();
+    } else {
+      fraccion = _parsearNumeroEnPalabras(partes[1])?.toString();
+    }
+    if (fraccion == null) return texto;
+    return '$entero,\${fraccion.padLeft(2, '0')}';
+  }
+
+  final numero = _parsearNumeroEnPalabras(limpio);
+  if (numero != null) return numero.toString();
+
+  final cifras = texto.trim().replaceAll('.', '').replaceAll(',', '.');
+  if (double.tryParse(cifras) != null) return texto.trim();
+  return texto;
+}
+
 // ─────────────────────────────────────────────
 // CONSTANTES
 // ─────────────────────────────────────────────
@@ -1059,28 +1167,27 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
 
   // Dicta el valor de un campo del formulario sin modificar el código interno.
   // El usuario puede revisar y corregir el texto antes de guardar.
-  Future<void> _dictarCampo(TextEditingController controller) async {
+  Future<void> _dictarCampo(TextEditingController controller,
+      {bool codigo = false, bool decimal = false}) async {
     if (!_speechDisponible) {
       _notificar('Micrófono no disponible');
       return;
     }
-
-    if (_escuchando) {
-      await _speech.stop();
-    }
+    if (_escuchando) await _speech.stop();
     if (mounted) setState(() => _escuchando = true);
-
     try {
       await _speech.listen(
         onResult: (result) {
           if (!mounted) return;
-          controller.text = result.recognizedWords;
+          final reconocido = result.recognizedWords;
+          controller.text = result.finalResult
+              ? _normalizarDictado(reconocido,
+                  codigo: codigo, decimal: decimal)
+              : reconocido;
           controller.selection = TextSelection.collapsed(
             offset: controller.text.length,
           );
-          if (result.finalResult) {
-            setState(() => _escuchando = false);
-          }
+          if (result.finalResult) setState(() => _escuchando = false);
         },
         localeId: 'es_AR',
         listenFor: const Duration(seconds: 10),
@@ -1159,7 +1266,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                               suffixIcon: IconButton(
                                 tooltip: 'Dictar código de barras',
                                 icon: const Icon(Icons.mic),
-                                onPressed: () => _dictarCampo(controllers['BARRA']!),
+                                onPressed: () => _dictarCampo(controllers['BARRA']!, codigo: true),
                               ),
                             ),
                             onSubmitted: (_) =>
@@ -1194,8 +1301,8 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                   ),
                   _campoForm(controllers['DESC']!, nodes[1], nodes[2], 'Descripción'),
                   _campoForm(controllers['MARCA']!, nodes[2], nodes[3], 'Marca'),
-                  _campoForm(controllers['MAYOR']!, nodes[3], nodes[4], 'Precio mayorista', isNum: true),
-                  _campoForm(controllers['MINOR']!, nodes[4], nodes[5], 'Precio minorista', isNum: true),
+                  _campoForm(controllers['MAYOR']!, nodes[3], nodes[4], 'Precio mayorista', isNum: true, esDecimal: true),
+                  _campoForm(controllers['MINOR']!, nodes[4], nodes[5], 'Precio minorista', isNum: true, esDecimal: true),
                   _campoForm(controllers['PROV']!, nodes[5], nodes[6], 'Proveedor'),
                   _campoForm(controllers['STOCK']!, nodes[6], nodes[7], 'Stock actual', isNum: true),
                   _campoForm(controllers['STOCK_MIN']!, nodes[7], null, 'Stock mínimo', isNum: true),
@@ -1214,9 +1321,16 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                 onPressed: () async {
                   final mayorStr = controllers['MAYOR']!.text.replaceAll(',', '.');
                   final minorStr = controllers['MINOR']!.text.replaceAll(',', '.');
+                  final stockActual = int.tryParse(controllers['STOCK']!.text.trim());
+                  final stockMinimo = int.tryParse(controllers['STOCK_MIN']!.text.trim());
                   if (double.tryParse(mayorStr) == null ||
                       double.tryParse(minorStr) == null) {
-                    _notificar('Los precios deben ser números válidos');
+                    _notificar('Los precios deben ser números válidos. Revisá los valores dictados.');
+                    return;
+                  }
+                  if (stockActual == null || stockMinimo == null ||
+                      stockActual < 0 || stockMinimo < 0) {
+                    _notificar('Stock y stock mínimo deben ser números enteros iguales o mayores a cero.');
                     return;
                   }
 
@@ -1231,8 +1345,8 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                     mayor: controllers['MAYOR']!.text.trim(),
                     minor: controllers['MINOR']!.text.trim(),
                     prov: controllers['PROV']!.text.trim(),
-                    stock: int.tryParse(controllers['STOCK']!.text) ?? 0,
-                    stockMinimo: int.tryParse(controllers['STOCK_MIN']!.text) ?? 0,
+                    stock: stockActual,
+                    stockMinimo: stockMinimo,
                   );
 
                   if (esNuevo) {
@@ -1271,6 +1385,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
     FocusNode? next,
     String label, {
     bool isNum = false,
+    bool esDecimal = false,
   }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1287,7 +1402,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           suffixIcon: IconButton(
             tooltip: 'Dictar $label',
             icon: const Icon(Icons.mic),
-            onPressed: () => _dictarCampo(ctrl),
+            onPressed: () => _dictarCampo(ctrl, decimal: esDecimal),
           ),
         ),
         onSubmitted: (_) {
