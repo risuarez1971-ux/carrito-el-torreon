@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:pdf/pdf.dart';
 
 // ─────────────────────────────────────────────
 // MODELOS
@@ -27,6 +29,7 @@ class Producto {
   final String prov;
   final int stock;
   final int stockMinimo;
+  final int stockObjetivo;
 
   const Producto({
     this.id,
@@ -39,6 +42,7 @@ class Producto {
     required this.prov,
     this.stock = 0,
     this.stockMinimo = 0,
+    this.stockObjetivo = 0,
   });
 
   bool get stockBajo => stockMinimo > 0 && stock <= stockMinimo && stock > 0;
@@ -54,6 +58,7 @@ class Producto {
         'minor': minor,
         'prov': prov,
         'stock': stock,
+        'stock_objetivo': stockObjetivo,
         'stock_minimo': stockMinimo,
       };
 
@@ -67,6 +72,7 @@ class Producto {
         minor: m['minor'] as String? ?? '0,00',
         prov: m['prov'] as String? ?? '',
         stock: m['stock'] as int? ?? 0,
+        stockObjetivo: m['stock_objetivo'] as int? ?? 0,
         stockMinimo: m['stock_minimo'] as int? ?? 0,
       );
 
@@ -80,6 +86,7 @@ class Producto {
     String? minor,
     String? prov,
     int? stock,
+    int? stockObjetivo,
     int? stockMinimo,
   }) =>
       Producto(
@@ -92,6 +99,7 @@ class Producto {
         minor: minor ?? this.minor,
         prov: prov ?? this.prov,
         stock: stock ?? this.stock,
+        stockObjetivo: stockObjetivo ?? this.stockObjetivo,
         stockMinimo: stockMinimo ?? this.stockMinimo,
       );
 }
@@ -163,58 +171,120 @@ class DatabaseService {
     final dbPath = await getDatabasesPath();
     final fullPath = p.join(dbPath, 'torreon.db');
     return openDatabase(
-      fullPath,
-      version: 2,
-      onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE productos (
-            id           INTEGER PRIMARY KEY AUTOINCREMENT,
-            codigo       TEXT,
-            barra        TEXT,
-            desc         TEXT,
-            marca        TEXT,
-            mayor        TEXT,
-            minor        TEXT,
-            prov         TEXT,
-            stock        INTEGER DEFAULT 0,
-            stock_minimo INTEGER DEFAULT 0
-          )
-        ''');
-        await db.execute('CREATE INDEX idx_desc  ON productos(desc COLLATE NOCASE)');
-        await db.execute('CREATE INDEX idx_barra ON productos(barra)');
-        await db.execute('''
-          CREATE TABLE movimientos_stock (
-            id            INTEGER PRIMARY KEY AUTOINCREMENT,
-            producto_id   INTEGER NOT NULL,
-            producto_desc TEXT,
-            tipo          TEXT NOT NULL,
-            cantidad      INTEGER NOT NULL,
-            motivo        TEXT,
-            fecha         TEXT NOT NULL,
-            FOREIGN KEY (producto_id) REFERENCES productos(id)
-          )
-        ''');
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          await db.execute('ALTER TABLE productos ADD COLUMN stock INTEGER DEFAULT 0');
-          await db.execute('ALTER TABLE productos ADD COLUMN stock_minimo INTEGER DEFAULT 0');
-          await db.execute('''
-            CREATE TABLE IF NOT EXISTS movimientos_stock (
-              id            INTEGER PRIMARY KEY AUTOINCREMENT,
-              producto_id   INTEGER NOT NULL,
-              producto_desc TEXT,
-              tipo          TEXT NOT NULL,
-              cantidad      INTEGER NOT NULL,
-              motivo        TEXT,
-              fecha         TEXT NOT NULL,
-              FOREIGN KEY (producto_id) REFERENCES productos(id)
-            )
-          ''');
-        }
-      },
+  fullPath,
+  version: 5,
+  onCreate: (db, version) async {
+    await db.execute('''
+      CREATE TABLE productos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        codigo TEXT,
+        barra TEXT,
+        desc TEXT,
+        marca TEXT,
+        mayor TEXT,
+        minor TEXT,
+        prov TEXT,
+        stock INTEGER DEFAULT 0,
+        stock_minimo INTEGER DEFAULT 0,
+        stock_objetivo INTEGER DEFAULT 0
+      )
+    ''');
+
+    await db.execute(
+      'CREATE INDEX idx_desc ON productos(desc COLLATE NOCASE)',
     );
-  }
+    await db.execute('CREATE INDEX idx_barra ON productos(barra)');
+
+    await db.execute('''
+      CREATE TABLE movimientos_stock (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        producto_id INTEGER NOT NULL,
+        producto_desc TEXT,
+        tipo TEXT NOT NULL,
+        cantidad INTEGER NOT NULL,
+        motivo TEXT,
+        fecha TEXT NOT NULL,
+        FOREIGN KEY (producto_id) REFERENCES productos(id)
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE listas_compra (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        proveedor TEXT NOT NULL,
+        fecha TEXT NOT NULL,
+        estado TEXT NOT NULL DEFAULT 'pendiente'
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE items_lista_compra (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        lista_id INTEGER NOT NULL,
+        producto_id INTEGER,
+        producto_desc TEXT NOT NULL,
+        proveedor TEXT,
+        cantidad INTEGER NOT NULL DEFAULT 0,
+        comprado INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (lista_id) REFERENCES listas_compra(id)
+      )
+    ''');
+  },
+  onUpgrade: (db, oldVersion, newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute(
+        'ALTER TABLE productos ADD COLUMN stock INTEGER DEFAULT 0',
+      );
+      await db.execute(
+        'ALTER TABLE productos ADD COLUMN stock_minimo INTEGER DEFAULT 0',
+      );
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS movimientos_stock (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          producto_id INTEGER NOT NULL,
+          producto_desc TEXT,
+          tipo TEXT NOT NULL,
+          cantidad INTEGER NOT NULL,
+          motivo TEXT,
+          fecha TEXT NOT NULL,
+          FOREIGN KEY (producto_id) REFERENCES productos(id)
+        )
+      ''');
+    }
+
+    if (oldVersion < 3) {
+      await db.execute(
+        'ALTER TABLE productos ADD COLUMN stock_objetivo INTEGER DEFAULT 0',
+      );
+    }
+
+    if (oldVersion < 5) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS listas_compra (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          proveedor TEXT NOT NULL,
+          fecha TEXT NOT NULL,
+          estado TEXT NOT NULL DEFAULT 'pendiente'
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS items_lista_compra (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          lista_id INTEGER NOT NULL,
+          producto_id INTEGER,
+          producto_desc TEXT NOT NULL,
+          proveedor TEXT,
+          cantidad INTEGER NOT NULL DEFAULT 0,
+          comprado INTEGER NOT NULL DEFAULT 0,
+          FOREIGN KEY (lista_id) REFERENCES listas_compra(id)
+        )
+      ''');
+    }
+  },
+);
+}
 
   static Future<List<Producto>> buscar(String query,
       {int limit = 60, int offset = 0}) async {
@@ -413,6 +483,7 @@ class DatabaseService {
             'prov': producto.prov.trim(),
             'stock': producto.stock,
             'stock_minimo': producto.stockMinimo,
+            'stock_objetivo': producto.stockObjetivo,
           });
         }
       }
@@ -506,9 +577,149 @@ class DatabaseService {
       orderBy: 'fecha DESC',
       limit: limit,
     );
+    
     return rows.map(MovimientoStock.fromMap).toList();
   }
+
+  // PROVEEDORES PARA LISTAS DE COMPRA
+  static Future<List<String>> proveedoresConProductos() async {
+    final database = await db;
+    final rows = await database.rawQuery('''
+      SELECT DISTINCT TRIM(prov) AS proveedor
+      FROM productos
+      WHERE prov IS NOT NULL AND TRIM(prov) != ''
+      ORDER BY proveedor COLLATE NOCASE
+    ''');
+
+    return rows.map((r) => r['proveedor'] as String).toList();
+  }
+
+  // PRODUCTOS DE UN PROVEEDOR
+
+ // PROVEEDORES CON PRODUCTOS PARA COMPRAR
+static Future<List<String>> proveedoresConStockParaComprar() async {
+  final database = await db;
+
+  final rows = await database.rawQuery('''
+    SELECT TRIM(prov) AS proveedor
+    FROM productos
+    WHERE prov IS NOT NULL
+      AND TRIM(prov) != ''
+      AND stock_minimo > 0
+      AND stock <= stock_minimo
+    ORDER BY proveedor COLLATE NOCASE
+  ''');
+
+  final proveedores = <String, String>{};
+
+  for (final row in rows) {
+    final nombre = (row['proveedor'] as String).trim();
+    final clave = _sinAcentos(nombre);
+    proveedores.putIfAbsent(clave, () => nombre);
+  }
+
+  final resultado = proveedores.values.toList();
+  resultado.sort(
+    (a, b) => _sinAcentos(a).compareTo(_sinAcentos(b)),
+  );
+
+  return resultado;
 }
+
+// PRODUCTOS PARA COMPRAR DE UN PROVEEDOR
+static Future<List<Producto>> productosParaComprar(
+    String proveedor) async {
+  final database = await db;
+
+  final rows = await database.rawQuery('''
+    SELECT * FROM productos
+    WHERE prov IS NOT NULL
+      AND stock_minimo > 0
+      AND stock <= stock_minimo
+    ORDER BY desc COLLATE NOCASE
+  ''');
+
+  final claveProveedor = _sinAcentos(proveedor.trim());
+
+  return rows
+      .map(Producto.fromMap)
+      .where((producto) =>
+          _sinAcentos(producto.prov.toString().trim()) ==
+          claveProveedor)
+      .toList();
+}
+// CREAR LISTA
+static Future<int> crearListaCompra(String proveedor) async {
+  final database = await db;
+  return database.insert('listas_compra', {
+    'proveedor': proveedor,
+    'fecha': DateTime.now().toIso8601String(),
+    'estado': 'pendiente',
+  });
+}
+
+  // AGREGAR PRODUCTO A LA LISTA
+  static Future<void> agregarItemListaCompra({
+    required int listaId,
+    required Producto producto,
+    required int cantidad,
+  }) async {
+    final database = await db;
+    await database.insert('items_lista_compra', {
+      'lista_id': listaId,
+      'producto_id': producto.id,
+      'producto_desc': producto.desc,
+      'proveedor': producto.prov,
+      'cantidad': cantidad,
+      'comprado': 0,
+    });
+  }
+
+  // CONSULTAR PRODUCTOS DE UNA LISTA
+  static Future<List<Map<String, dynamic>>> obtenerItemsListaCompra(
+      int listaId) async {
+    final database = await db;
+    return database.query(
+      'items_lista_compra',
+      where: 'lista_id = ?',
+      whereArgs: [listaId],
+      orderBy: 'producto_desc COLLATE NOCASE',
+    );
+  }
+
+  // MODIFICAR CANTIDAD
+  static Future<void> actualizarCantidadItemListaCompra(
+      int itemId, int cantidad) async {
+    final database = await db;
+    await database.update(
+      'items_lista_compra',
+      {'cantidad': cantidad},
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
+  }
+
+  // ELIMINAR PRODUCTO DE LA LISTA
+  static Future<void> eliminarItemListaCompra(int itemId) async {
+    final database = await db;
+    await database.delete(
+      'items_lista_compra',
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
+  }
+
+  // CONSULTAR LISTAS GUARDADAS
+  static Future<List<Map<String, dynamic>>> obtenerListasCompra() async {
+    final database = await db;
+    return database.query(
+      'listas_compra',
+      orderBy: 'fecha DESC',
+    );
+  }
+
+}
+
 
 // ─────────────────────────────────────────────
 // IMPORTACIÓN EN ISOLATE
@@ -538,6 +749,7 @@ List<Producto> _parsearArchivo(_ParseArgs args) {
           // Leer stock y stock mínimo si existen (columnas 8 y 9)
           final stockVal = row.length > 7 ? row[7]?.value : null;
           final stockMinVal = row.length > 8 ? row[8]?.value : null;
+          final stockObjVal = row.length > 9 ? row[9]?.value : null;
           final stockRaw = stockVal is IntCellValue
               ? stockVal.value
               : stockVal is DoubleCellValue
@@ -548,6 +760,11 @@ List<Producto> _parsearArchivo(_ParseArgs args) {
               : stockMinVal is DoubleCellValue
                   ? stockMinVal.value.toInt()
                   : int.tryParse(stockMinVal?.toString() ?? '') ?? 0;
+             final stockObjRaw = stockObjVal is IntCellValue
+    ? stockObjVal.value
+    : stockObjVal is DoubleCellValue
+        ? stockObjVal.value.toInt()
+        : int.tryParse(stockObjVal?.toString() ?? '') ?? 0;     
           productos.add(Producto(
             codigo: row[0]?.value?.toString() ?? '',
             barra: row[1]?.value?.toString() ?? '',
@@ -557,6 +774,7 @@ List<Producto> _parsearArchivo(_ParseArgs args) {
             minor: (row[5]?.value?.toString() ?? '0,00').replaceAll('.', ','),
             prov: row.length > 6 ? row[6]?.value?.toString() ?? '' : '',
             stock: stockRaw,
+            stockObjetivo: stockObjRaw,
             stockMinimo: stockMinRaw,
           ));
         }
@@ -1008,6 +1226,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
         TextCellValue('MINOR'),
         TextCellValue('PROVEEDOR'),
         TextCellValue('STOCK'),
+        TextCellValue('STOCK OBJETIVO'),
         TextCellValue('STOCK MINIMO'),
       ]);
 
@@ -1021,6 +1240,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           TextCellValue(prod.minor),
           TextCellValue(prod.prov),
           TextCellValue(prod.stock.toString()),
+          TextCellValue(prod.stockObjetivo.toString()),
           TextCellValue(prod.stockMinimo.toString()),
         ]);
       }
@@ -1235,8 +1455,9 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
       'PROV': TextEditingController(text: existente?.prov ?? ''),
       'STOCK': TextEditingController(text: existente?.stock.toString() ?? '0'),
       'STOCK_MIN': TextEditingController(text: existente?.stockMinimo.toString() ?? '0'),
+      'STOCK_OBJ': TextEditingController(text: existente?.stockObjetivo.toString() ?? '0'),
     };
-    final nodes = List.generate(8, (_) => FocusNode());
+    final nodes = List.generate(9, (_) => FocusNode());
 
     final Future<String> codigoFuturo = esNuevo
         ? DatabaseService.proximoCodigo()
@@ -1322,6 +1543,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                   _campoForm(controllers['MINOR']!, nodes[4], nodes[5], 'Precio minorista', isNum: true, esDecimal: true),
                   _campoForm(controllers['PROV']!, nodes[5], nodes[6], 'Proveedor'),
                   _campoForm(controllers['STOCK']!, nodes[6], nodes[7], 'Stock actual', isNum: true),
+                 _campoForm(controllers['STOCK_OBJ']!, nodes[8], null, 'Stock objetivo', isNum: true),
                   _campoForm(controllers['STOCK_MIN']!, nodes[7], null, 'Stock mínimo', isNum: true),
                 ],
               ),
@@ -1339,23 +1561,32 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                   final mayorStr = controllers['MAYOR']!.text.replaceAll(',', '.');
                   final minorStr = controllers['MINOR']!.text.replaceAll(',', '.');
                   final stockActual = int.tryParse(controllers['STOCK']!.text.trim());
+                  final stockObjetivo = int.tryParse(controllers['STOCK_OBJ']!.text.trim());
                   final stockMinimo = int.tryParse(controllers['STOCK_MIN']!.text.trim());
                   if (double.tryParse(mayorStr) == null ||
                       double.tryParse(minorStr) == null) {
                     _notificar('Los precios deben ser números válidos. Revisá los valores dictados.');
                     return;
                   }
-                  if (stockActual == null || stockMinimo == null ||
-                      stockActual < 0 || stockMinimo < 0) {
-                    _notificar('Stock y stock mínimo deben ser números enteros iguales o mayores a cero.');
-                    return;
-                  }
+  if (stockActual == null ||
+    stockMinimo == null ||
+    stockObjetivo == null ||
+    stockActual < 0 ||
+    stockMinimo < 0 ||
+    stockObjetivo < 0 ||
+    (stockObjetivo > 0 && stockObjetivo <= stockMinimo)) {
+  _notificar(
+    'Revisá los stocks: deben ser enteros no negativos. '
+    'El objetivo debe ser mayor al mínimo o quedar en cero.',
+  );
+  return;
+}
 
                   final producto = Producto(
                     id: existente?.id,
                     codigo: esNuevo
                         ? await DatabaseService.proximoCodigo()
-                        : existente?.codigo ?? '',
+                        : existente.codigo,
                     barra: controllers['BARRA']!.text.trim(),
                     desc: controllers['DESC']!.text.trim(),
                     marca: controllers['MARCA']!.text.trim(),
@@ -1363,6 +1594,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                     minor: controllers['MINOR']!.text.trim(),
                     prov: controllers['PROV']!.text.trim(),
                     stock: stockActual,
+                    stockObjetivo: stockObjetivo,
                     stockMinimo: stockMinimo,
                   );
 
@@ -1502,6 +1734,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                 ],
               ),
             ),
+  
             ListTile(
               leading: const Icon(Icons.add_circle_outline, color: _kRojo),
               title: const Text('Nuevo producto'),
@@ -1510,6 +1743,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                 _abrirFormulario();
               },
             ),
+
             ListTile(
               leading: const Icon(Icons.inventory_2, color: _kRojo),
               title: const Text('Control de stock'),
@@ -1522,6 +1756,21 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                 setState(() {});
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.shopping_cart_outlined, color: _kRojo),
+              title: const Text('Lista de compras'),
+              onTap: () async {
+                Navigator.pop(context);
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const ListaComprasPage(),
+                  ),
+                );
+                setState(() {});
+              },
+            ),
+
             const Divider(),
             ListTile(
               leading: const Icon(Icons.share, color: Colors.black54),
@@ -1989,7 +2238,7 @@ class _StockPageState extends State<StockPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _cargarDatos();
   }
 
@@ -2263,14 +2512,18 @@ class _StockPageState extends State<StockPage>
               ),
             ),
             const Tab(icon: Icon(Icons.history), text: 'Historial'),
+            const Tab(
+  icon: Icon(Icons.shopping_bag),
+  text: 'Compras guardadas',
+),
           ],
         ),
       ),
       body: _cargando
           ? const Center(child: CircularProgressIndicator())
           : TabBarView(
-              controller: _tabController,
-              children: [
+    controller: _tabController,
+    children: [
                 RefreshIndicator(
                   onRefresh: _cargarDatos,
                   child: ListView.builder(
@@ -2307,11 +2560,832 @@ class _StockPageState extends State<StockPage>
                         itemBuilder: (_, i) =>
                             _buildMovimiento(_movimientos[i]),
                       ),
+                      const HistorialComprasPage(embebido: true),
               ],
             ),
     );
   }
 }
+
+
+class ListaComprasPage extends StatefulWidget {
+  const ListaComprasPage({super.key});
+
+  @override
+  State<ListaComprasPage> createState() => _ListaComprasPageState();
+}
+
+class _ListaComprasPageState extends State<ListaComprasPage> {
+  late Future<List<String>> _proveedoresFuture;
+  Future<List<Producto>>? _productosFuture;
+
+  String? _proveedorSeleccionado;
+  final Set<int> _seleccionados = {};
+final Map<int, int> _cantidades = {};
+
+final Map<int, Producto> _productosAgregados = {};
+final Map<int, int> _cantidadesAgregadas = {};
+final Map<int, TextEditingController> _controladoresCantidad = {};
+
+bool _guardando = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _proveedoresFuture =
+        DatabaseService.proveedoresConStockParaComprar();
+  }
+
+ void _seleccionarProveedor(String? proveedor) {
+  if (proveedor == null) return;
+
+  if (_productosAgregados.isNotEmpty &&
+      proveedor != _proveedorSeleccionado) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Guardá la lista actual antes de cambiar de proveedor.',
+        ),
+      ),
+    );
+    return;
+  }
+
+  setState(() {
+    _proveedorSeleccionado = proveedor;
+    _seleccionados.clear();
+    _cantidades.clear();
+    _productosFuture =
+        DatabaseService.productosParaComprar(proveedor);
+  });
+}
+
+  int _cantidadSugerida(Producto producto) {
+    if (producto.stockObjetivo > 0) {
+      final sugerida = producto.stockObjetivo - producto.stock;
+      return sugerida > 0 ? sugerida : 1;
+    }
+    return 1;
+  }
+TextEditingController _controladorCantidad(
+  int id,
+  Producto producto,
+) {
+  return _controladoresCantidad.putIfAbsent(
+    id,
+    () => TextEditingController(
+      text: '${_cantidades[id] ?? _cantidadSugerida(producto)}',
+    ),
+  );
+}
+ 
+ void _agregarALista() {
+  if (_seleccionados.isEmpty) return;
+
+  final productosFuture = _productosFuture;
+  if (productosFuture == null) return;
+
+  productosFuture.then((productos) {
+    if (!mounted) return;
+
+    setState(() {
+      for (final producto in productos) {
+        final id = producto.id;
+
+        if (id == null || !_seleccionados.contains(id)) {
+          continue;
+        }
+
+        final cantidad = int.tryParse(
+  _controladoresCantidad[id]?.text ?? '${_cantidades[id] ?? 1}',
+) ?? 0;
+
+        if (cantidad <= 0) continue;
+
+        _productosAgregados[id] = producto;
+        _cantidadesAgregadas[id] =
+            (_cantidadesAgregadas[id] ?? 0) + cantidad;
+
+        _controladoresCantidad.remove(id)?.dispose();
+      }
+
+      _seleccionados.clear();
+      _cantidades.clear();
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Productos agregados a la lista'),
+      ),
+    );
+  });
+}
+Future<void> _guardarLista() async {
+  if (_proveedorSeleccionado == null ||
+      _productosAgregados.isEmpty) {
+    return;
+  }
+
+  final proveedor = _proveedorSeleccionado!;
+
+  setState(() => _guardando = true);
+
+  try {
+    final listaId =
+        await DatabaseService.crearListaCompra(proveedor);
+
+    for (final entry in _productosAgregados.entries) {
+      await DatabaseService.agregarItemListaCompra(
+        listaId: listaId,
+        producto: entry.value,
+        cantidad: _cantidadesAgregadas[entry.key] ?? 1,
+      );
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _productosAgregados.clear();
+      _cantidadesAgregadas.clear();
+      _seleccionados.clear();
+      _cantidades.clear();
+
+      for (final controller in _controladoresCantidad.values) {
+        controller.dispose();
+      }
+      _controladoresCantidad.clear();
+    });
+
+    final compartir = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Lista guardada'),
+        content: const Text(
+          '¿Querés generar y compartir el PDF de esta lista?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Ahora no'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Compartir PDF'),
+          ),
+        ],
+      ),
+    );
+
+    if (compartir == true && mounted) {
+      await _compartirPdf(listaId, proveedor);
+    }
+  } catch (e, stack) {
+    debugPrint('ERROR AL GUARDAR LISTA: $e\n$stack');
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Error al guardar la lista: $e')),
+    );
+  } finally {
+    if (mounted) {
+      setState(() => _guardando = false);
+    }
+  }
+}
+
+
+  Future<void> _compartirPdf(int listaId, String proveedor) async {
+    try {
+      final items =
+          await DatabaseService.obtenerItemsListaCompra(listaId);
+
+      if (!mounted) return;
+
+      if (items.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('La lista no tiene productos')),
+        );
+        return;
+      }
+
+      final ahora = DateTime.now();
+      final fecha =
+          '${ahora.day.toString().padLeft(2, '0')}/'
+          '${ahora.month.toString().padLeft(2, '0')}/'
+          '${ahora.year}';
+
+      final pdf = pw.Document();
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: PdfPageFormat.a4,
+          build: (context) {
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  'EL TORREÓN',
+                  style: pw.TextStyle(
+                    fontSize: 22,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.SizedBox(height: 8),
+                pw.Text(
+                  'LISTA DE COMPRAS',
+                  style: pw.TextStyle(
+                    fontSize: 18,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+                pw.SizedBox(height: 12),
+                pw.Text('Proveedor: $proveedor'),
+                pw.Text('Fecha: $fecha'),
+                pw.SizedBox(height: 20),
+                pw.TableHelper.fromTextArray(
+                  headers: ['PRODUCTO', 'CANTIDAD'],
+                  data: items.map((item) {
+                    return [
+                      item['producto_desc']?.toString() ?? '',
+                      item['cantidad']?.toString() ?? '0',
+                    ];
+                  }).toList(),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+
+      final bytes = await pdf.save();
+      final directory = await getTemporaryDirectory();
+      final file = File(
+        '${directory.path}/Lista_Compra_Torreon.pdf',
+      );
+
+      await file.writeAsBytes(bytes, flush: true);
+
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          text: 'Lista de compras - $proveedor',
+        ),
+      );
+    } catch (e, stack) {
+      debugPrint('ERROR PDF: $e\n$stack');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Error al generar el PDF')),
+      );
+    }
+  }
+
+@override
+void dispose() {
+  for (final controller in _controladoresCantidad.values) {
+    controller.dispose();
+  }
+  super.dispose();
+}
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Lista de compras'),
+        backgroundColor: _kRojo,
+        foregroundColor: Colors.white,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '1. Seleccionar proveedor',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            FutureBuilder<List<String>>(
+              future: _proveedoresFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(),
+                  );
+                }
+
+                if (snapshot.hasError) {
+                  return Text('Error al cargar proveedores: ${snapshot.error}');
+                }
+
+                final proveedores = snapshot.data ?? [];
+
+                if (proveedores.isEmpty) {
+                  return const Text(
+                    'No hay proveedores con productos pendientes de reposición.',
+                  );
+                }
+
+                return DropdownButtonFormField<String>(
+                  initialValue: _proveedorSeleccionado,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    labelText: 'Proveedor',
+                  ),
+                  hint: const Text('Elegir proveedor'),
+                  items: proveedores.map((proveedor) {
+                    return DropdownMenuItem(
+                      value: proveedor,
+                      child: Text(proveedor),
+                    );
+                  }).toList(),
+                  onChanged: _seleccionarProveedor,
+                );
+              },
+            ),
+
+            const SizedBox(height: 22),
+
+            if (_proveedorSeleccionado != null) ...[
+  SizedBox(
+    width: double.infinity,
+    child: ElevatedButton.icon(
+      onPressed: _guardando || _productosAgregados.isEmpty
+          ? null
+          : _guardarLista,
+      icon: const Icon(Icons.save),
+      label: Text(
+        _guardando
+            ? 'Guardando...'
+            : 'GUARDAR LA LISTA (${_productosAgregados.length})',
+      ),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: Colors.green,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(vertical: 14),
+      ),
+    ),
+  ),
+
+  const SizedBox(height: 16),
+
+if (_productosAgregados.isNotEmpty) ...[
+  Card(
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'PRODUCTOS AGREGADOS',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ..._productosAgregados.entries.map((entry) {
+            final cantidad =
+                _cantidadesAgregadas[entry.key] ?? 0;
+
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Expanded(child: Text(entry.value.desc)),
+                  Text(
+                    'x $cantidad',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    ),
+  ),
+  const SizedBox(height: 12),
+],
+
+const Text(
+  '2. Elegir productos para comprar',
+  style: TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.bold,
+  ),
+),
+const SizedBox(height: 8),
+
+              Expanded(
+                child: FutureBuilder<List<Producto>>(
+                  future: _productosFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState ==
+                        ConnectionState.waiting) {
+                      return const Center(
+                        child: CircularProgressIndicator(),
+                      );
+                    }
+
+                    if (snapshot.hasError) {
+                      return Text('Error al cargar productos: ${snapshot.error}');
+                    }
+
+                    final productos = snapshot.data ?? [];
+
+                    if (productos.isEmpty) {
+                      return const Center(
+                        child: Text(
+                          'Este proveedor no tiene productos pendientes.',
+                        ),
+                      );
+                    }
+
+                    return ListView.builder(
+                      itemCount: productos.length,
+                      itemBuilder: (context, index) {
+                        final producto = productos[index];
+                        final id = producto.id;
+
+                        if (id == null) {
+                          return const SizedBox.shrink();
+                        }
+
+                        final seleccionado =
+                            _seleccionados.contains(id);
+
+                        return Card(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 6,
+                              horizontal: 8,
+                            ),
+                            child: Column(
+                              children: [
+                                CheckboxListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  value: seleccionado,
+                                  title: Text(
+                                    producto.desc,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'Stock: ${producto.stock}  |  '
+                                    'Mínimo: ${producto.stockMinimo}  |  '
+                                    'Objetivo: ${producto.stockObjetivo}',
+                                  ),
+                                  onChanged: (valor) {
+                                    setState(() {
+                                      if (valor == true) {
+                                        _seleccionados.add(id);
+                                        _cantidades[id] =
+                                            _cantidadSugerida(producto);
+                                      } else {
+                                        _seleccionados.remove(id);
+                                        _cantidades.remove(id);
+                                      }
+                                    });
+                                  },
+                                ),
+
+                                if (seleccionado)
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      left: 12,
+                                      right: 12,
+                                      bottom: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.end,
+                                      children: [
+                                        const Text('Cantidad a comprar:'),
+                                        const SizedBox(width: 12),
+                                        SizedBox(
+                                          width: 85,
+                                          child: TextFormField(
+                                            key: ValueKey(
+                                              'cantidad_$id',
+                                            ),
+                                            controller: _controladorCantidad(id, producto),
+                                            keyboardType:
+                                                TextInputType.number,
+                                            textAlign: TextAlign.center,
+                                            decoration:
+                                                const InputDecoration(
+                                              border: OutlineInputBorder(),
+                                              isDense: true,
+                                            ),
+                                           onChanged: (valor) {
+  final cantidad = int.tryParse(valor);
+
+  if (cantidad != null && cantidad > 0) {
+    _cantidades[id] = cantidad;
+  }
+},
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+
+ const SizedBox(height: 12),
+
+SizedBox(
+  width: double.infinity,
+  child: ElevatedButton.icon(
+    onPressed: _seleccionados.isEmpty || _guardando
+        ? null
+        : _agregarALista,
+    icon: const Icon(Icons.add_shopping_cart),
+    label: Text(
+      'AGREGAR A LA LISTA (${_seleccionados.length})',
+    ),
+    style: ElevatedButton.styleFrom(
+      backgroundColor: _kRojo,
+      foregroundColor: Colors.white,
+      padding: const EdgeInsets.symmetric(vertical: 14),
+    ),
+  ),
+),
+
+], // Cierra el if del proveedor
+], // Cierra children de Column
+), // Cierra Column
+), // Cierra Padding
+); // Cierra Scaffold
+} // Cierra build
+} // Cierra _ListaComprasPageState
+
+class HistorialComprasPage extends StatefulWidget {
+  final bool embebido;
+
+  const HistorialComprasPage({
+    super.key,
+    this.embebido = false,
+  });
+
+  @override
+  State<HistorialComprasPage> createState() =>
+      _HistorialComprasPageState();
+}
+
+class _HistorialComprasPageState extends State<HistorialComprasPage> {
+  late Future<List<Map<String, dynamic>>> _listasFuture;
+Future<void> _compartirPdfHistorial(
+  Map<String, dynamic> lista,
+) async {
+  try {
+    final id = lista['id'] as int;
+    final proveedor = lista['proveedor'].toString();
+    final items = await DatabaseService.obtenerItemsListaCompra(id);
+
+    if (!mounted) return;
+
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('La lista no tiene productos')),
+      );
+      return;
+    }
+
+    final fechaOriginal = DateTime.tryParse(
+      lista['fecha'].toString(),
+    );
+
+    final fecha = fechaOriginal == null
+        ? lista['fecha'].toString()
+        : '${fechaOriginal.day.toString().padLeft(2, '0')}/'
+            '${fechaOriginal.month.toString().padLeft(2, '0')}/'
+            '${fechaOriginal.year}';
+
+    final pdf = pw.Document();
+
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        build: (context) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              'EL TORREÓN',
+              style: pw.TextStyle(
+                fontSize: 22,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 8),
+            pw.Text(
+              'LISTA DE COMPRAS',
+              style: pw.TextStyle(
+                fontSize: 18,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 12),
+            pw.Text('Proveedor: $proveedor'),
+            pw.Text('Fecha: $fecha'),
+            pw.SizedBox(height: 20),
+            pw.TableHelper.fromTextArray(
+              headers: ['PRODUCTO', 'CANTIDAD'],
+              data: items.map((item) {
+                return [
+                  item['producto_desc']?.toString() ?? '',
+                  item['cantidad']?.toString() ?? '0',
+                ];
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final bytes = await pdf.save();
+    final directory = await getTemporaryDirectory();
+    final file = File('${directory.path}/Lista_Compra_Torreon.pdf');
+
+    await file.writeAsBytes(bytes, flush: true);
+
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path)],
+        text: 'Lista de compras - $proveedor',
+      ),
+    );
+  } catch (e, stack) {
+    debugPrint('ERROR PDF HISTORIAL: $e\n$stack');
+
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Error al generar el PDF')),
+    );
+  }
+}
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarListas();
+  }
+
+  void _cargarListas() {
+    _listasFuture = DatabaseService.obtenerListasCompra();
+  }
+
+  String _formatearFecha(dynamic valor) {
+    final fecha = DateTime.tryParse(valor.toString());
+    if (fecha == null) return valor.toString();
+
+    return '${fecha.day.toString().padLeft(2, '0')}/'
+        '${fecha.month.toString().padLeft(2, '0')}/'
+        '${fecha.year}';
+  }
+
+  Future<void> _verDetalle(Map<String, dynamic> lista) async {
+    final id = lista['id'] as int;
+    final items =
+        await DatabaseService.obtenerItemsListaCompra(id);
+
+    if (!mounted) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          lista['proveedor'].toString(),
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: items.isEmpty
+              ? const Text('Esta lista no tiene productos.')
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(item['producto_desc'].toString()),
+                      trailing: Text(
+                        'x ${item['cantidad']}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+  appBar: widget.embebido
+      ? null
+      : AppBar(
+          title: const Text('Historial de compras'),
+          backgroundColor: _kRojo,
+          foregroundColor: Colors.white,
+        ),
+  body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _listasFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(),
+            );
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: Text('Error: ${snapshot.error}'),
+            );
+          }
+
+          final listas = snapshot.data ?? [];
+
+          if (listas.isEmpty) {
+            return const Center(
+              child: Text('Todavía no hay listas de compras guardadas.'),
+            );
+          }
+
+          return ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: listas.length,
+            itemBuilder: (context, index) {
+              final lista = listas[index];
+
+              return Card(
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.receipt_long,
+                    color: _kRojo,
+                  ),
+                  title: Text(
+                    lista['proveedor'].toString(),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Fecha: ${_formatearFecha(lista['fecha'])}',
+                  ),
+                  trailing: Row(
+  mainAxisSize: MainAxisSize.min,
+  children: [
+    IconButton(
+      tooltip: 'Compartir PDF',
+      icon: const Icon(Icons.picture_as_pdf, color: _kRojo),
+      onPressed: () => _compartirPdfHistorial(lista),
+    ),
+    const Icon(Icons.chevron_right),
+  ],
+),
+                  onTap: () => _verDetalle(lista),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
 
 // ─────────────────────────────────────────────
 // ESCANER
@@ -2337,11 +3411,27 @@ class _EscanerPageState extends State<EscanerPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Escanear código'),
-        backgroundColor: _kRojo,
-        iconTheme: const IconThemeData(color: Colors.white),
-      ),
+     
+appBar: AppBar(
+  title: const Text('Lista de compras'),
+  backgroundColor: _kRojo,
+  foregroundColor: Colors.white,
+  actions: [
+    IconButton(
+      tooltip: 'Historial de compras',
+      icon: const Icon(Icons.history),
+      onPressed: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const HistorialComprasPage(),
+          ),
+        );
+      },
+    ),
+  ],
+),
+
       body: MobileScanner(
         controller: _controller,
         onDetect: (capture) async {
