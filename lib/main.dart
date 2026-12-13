@@ -1251,7 +1251,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
       final directory = await getTemporaryDirectory();
       final ahora = DateTime.now();
       final fechaArchivo =
-          '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')}';
+          '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}';
       final file = File(
         '${directory.path}/Lista_Precios_Torreon_${fechaArchivo}.xlsx',
       );
@@ -2827,7 +2827,7 @@ Future<void> _guardarLista() async {
       final directory = await getTemporaryDirectory();
       final ahora = DateTime.now();
       final fechaArchivo =
-          '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')}';
+          '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}';
       final file = File(
         '${directory.path}/Lista_Compra_Torreon_${fechaArchivo}.pdf',
       );
@@ -3234,7 +3234,7 @@ Future<void> _compartirPdfHistorial(
     final directory = await getTemporaryDirectory();
     final ahora = DateTime.now();
     final fechaArchivo =
-        '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')}';
+        '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}';
     final file = File(
       '${directory.path}/Lista_Compra_Torreon_${fechaArchivo}.pdf',
     );
