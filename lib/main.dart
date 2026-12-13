@@ -1249,7 +1249,12 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
       if (bytes == null) throw Exception('bytes null');
 
       final directory = await getTemporaryDirectory();
-      final file = File('${directory.path}/Lista_Precios_Torreon.xlsx');
+      final ahora = DateTime.now();
+      final fechaArchivo =
+          '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')}';
+      final file = File(
+        '${directory.path}/Lista_Precios_Torreon_${fechaArchivo}.xlsx',
+      );
       await file.writeAsBytes(bytes, flush: true);
 
       if (mounted) {
@@ -2820,8 +2825,11 @@ Future<void> _guardarLista() async {
 
       final bytes = await pdf.save();
       final directory = await getTemporaryDirectory();
+      final ahora = DateTime.now();
+      final fechaArchivo =
+          '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')}';
       final file = File(
-        '${directory.path}/Lista_Compra_Torreon.pdf',
+        '${directory.path}/Lista_Compra_Torreon_${fechaArchivo}.pdf',
       );
 
       await file.writeAsBytes(bytes, flush: true);
@@ -3224,7 +3232,12 @@ Future<void> _compartirPdfHistorial(
 
     final bytes = await pdf.save();
     final directory = await getTemporaryDirectory();
-    final file = File('${directory.path}/Lista_Compra_Torreon.pdf');
+    final ahora = DateTime.now();
+    final fechaArchivo =
+        '${ahora.year}-${ahora.month.toString().padLeft(2, '0')}-${ahora.day.toString().padLeft(2, '0')}';
+    final file = File(
+      '${directory.path}/Lista_Compra_Torreon_${fechaArchivo}.pdf',
+    );
 
     await file.writeAsBytes(bytes, flush: true);
 
