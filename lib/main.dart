@@ -1249,9 +1249,9 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
       if (bytes == null) throw Exception('bytes null');
 
       final directory = await getTemporaryDirectory();
-      final ahora = DateTime.now();
+      final fechaNombre = DateTime.now();
       final fechaArchivo =
-          '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}';
+          '${fechaNombre.day.toString().padLeft(2, '0')}-${fechaNombre.month.toString().padLeft(2, '0')}-${fechaNombre.year}';
       final file = File(
         '${directory.path}/Lista_Precios_Torreon_${fechaArchivo}.xlsx',
       );
@@ -2825,15 +2825,14 @@ Future<void> _guardarLista() async {
 
       final bytes = await pdf.save();
       final directory = await getTemporaryDirectory();
-      final ahora = DateTime.now();
+      final fechaNombre = DateTime.now();
       final fechaArchivo =
-          '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}';
+          '${fechaNombre.day.toString().padLeft(2, '0')}-${fechaNombre.month.toString().padLeft(2, '0')}-${fechaNombre.year}';
       final file = File(
         '${directory.path}/Lista_Compra_Torreon_${fechaArchivo}.pdf',
       );
 
       await file.writeAsBytes(bytes, flush: true);
-
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
@@ -3232,9 +3231,9 @@ Future<void> _compartirPdfHistorial(
 
     final bytes = await pdf.save();
     final directory = await getTemporaryDirectory();
-    final ahora = DateTime.now();
+    final fechaNombre = DateTime.now();
     final fechaArchivo =
-        '${ahora.day.toString().padLeft(2, '0')}-${ahora.month.toString().padLeft(2, '0')}-${ahora.year}';
+        '${fechaNombre.day.toString().padLeft(2, '0')}-${fechaNombre.month.toString().padLeft(2, '0')}-${fechaNombre.year}';
     final file = File(
       '${directory.path}/Lista_Compra_Torreon_${fechaArchivo}.pdf',
     );
