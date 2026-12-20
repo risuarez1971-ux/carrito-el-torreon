@@ -18,6 +18,16 @@ import 'package:pdf/pdf.dart';
 // MODELOS
 // ─────────────────────────────────────────────
 
+String formatearCantidad(double cantidad) {
+  if (cantidad == cantidad.truncateToDouble()) {
+    return cantidad.toInt().toString();
+  }
+
+  return cantidad
+      .toStringAsFixed(2)
+      .replaceAll('.', ',')
+      .replaceAll(RegExp(r',?0+$'), '');
+}
 class Producto {
   final int? id;
   final String codigo;
@@ -27,9 +37,10 @@ class Producto {
   final String mayor;
   final String minor;
   final String prov;
-  final int stock;
-  final int stockMinimo;
-  final int stockObjetivo;
+  final double stock;
+  final double stockMinimo;
+  final double stockObjetivo;
+  final String unidadMedida;
 
   const Producto({
     this.id,
@@ -40,12 +51,15 @@ class Producto {
     required this.mayor,
     required this.minor,
     required this.prov,
-    this.stock = 0,
-    this.stockMinimo = 0,
-    this.stockObjetivo = 0,
+    this.stock = 0.0,
+    this.stockMinimo = 0.0,
+    this.stockObjetivo = 0.0,
+    this.unidadMedida = 'unidad',
   });
 
-  bool get stockBajo => stockMinimo > 0 && stock <= stockMinimo && stock > 0;
+  bool get stockBajo =>
+      stockMinimo > 0 && stock <= stockMinimo && stock > 0;
+
   bool get sinStock => stock <= 0;
 
   Map<String, dynamic> toMap() => {
@@ -60,6 +74,7 @@ class Producto {
         'stock': stock,
         'stock_objetivo': stockObjetivo,
         'stock_minimo': stockMinimo,
+        'unidad_medida': unidadMedida,
       };
 
   factory Producto.fromMap(Map<String, dynamic> m) => Producto(
@@ -71,9 +86,12 @@ class Producto {
         mayor: m['mayor'] as String? ?? '0,00',
         minor: m['minor'] as String? ?? '0,00',
         prov: m['prov'] as String? ?? '',
-        stock: m['stock'] as int? ?? 0,
-        stockObjetivo: m['stock_objetivo'] as int? ?? 0,
-        stockMinimo: m['stock_minimo'] as int? ?? 0,
+        stock: (m['stock'] as num?)?.toDouble() ?? 0.0,
+        stockObjetivo:
+            (m['stock_objetivo'] as num?)?.toDouble() ?? 0.0,
+        stockMinimo:
+            (m['stock_minimo'] as num?)?.toDouble() ?? 0.0,
+        unidadMedida: m['unidad_medida'] as String? ?? 'unidad',
       );
 
   Producto copyWith({
@@ -85,9 +103,10 @@ class Producto {
     String? mayor,
     String? minor,
     String? prov,
-    int? stock,
-    int? stockObjetivo,
-    int? stockMinimo,
+    double? stock,
+    double? stockObjetivo,
+    double? stockMinimo,
+    String? unidadMedida,
   }) =>
       Producto(
         id: id ?? this.id,
@@ -101,6 +120,7 @@ class Producto {
         stock: stock ?? this.stock,
         stockObjetivo: stockObjetivo ?? this.stockObjetivo,
         stockMinimo: stockMinimo ?? this.stockMinimo,
+        unidadMedida: unidadMedida ?? this.unidadMedida,
       );
 }
 
@@ -109,7 +129,7 @@ class MovimientoStock {
   final int productoId;
   final String productoDesc;
   final String tipo;
-  final int cantidad;
+  final double cantidad;
   final String motivo;
   final DateTime fecha;
 
@@ -133,12 +153,13 @@ class MovimientoStock {
         'fecha': fecha.toIso8601String(),
       };
 
-  factory MovimientoStock.fromMap(Map<String, dynamic> m) => MovimientoStock(
+  factory MovimientoStock.fromMap(Map<String, dynamic> m) =>
+      MovimientoStock(
         id: m['id'] as int?,
         productoId: m['producto_id'] as int,
         productoDesc: m['producto_desc'] as String? ?? '',
         tipo: m['tipo'] as String? ?? '',
-        cantidad: m['cantidad'] as int? ?? 0,
+        cantidad: (m['cantidad'] as num?)?.toDouble() ?? 0.0,
         motivo: m['motivo'] as String? ?? '',
         fecha: DateTime.parse(m['fecha'] as String),
       );
@@ -146,12 +167,16 @@ class MovimientoStock {
 
 class ArticuloCarrito {
   final Producto producto;
-  int cantidad;
+  double cantidad;
 
-  ArticuloCarrito({required this.producto, this.cantidad = 1});
+  ArticuloCarrito({
+    required this.producto,
+    this.cantidad = 1.0,
+  });
 
   double get precioDouble =>
       double.tryParse(producto.minor.replaceAll(',', '.')) ?? 0.0;
+
   double get subtotal => precioDouble * cantidad;
 }
 
@@ -172,7 +197,7 @@ class DatabaseService {
     final fullPath = p.join(dbPath, 'torreon.db');
     return openDatabase(
   fullPath,
-  version: 5,
+  version: 6,
   onCreate: (db, version) async {
     await db.execute('''
       CREATE TABLE productos (
@@ -186,7 +211,8 @@ class DatabaseService {
         prov TEXT,
         stock INTEGER DEFAULT 0,
         stock_minimo INTEGER DEFAULT 0,
-        stock_objetivo INTEGER DEFAULT 0
+       stock_objetivo INTEGER DEFAULT 0,
+       unidad_medida TEXT NOT NULL DEFAULT 'unidad'
       )
     ''');
 
@@ -259,61 +285,93 @@ class DatabaseService {
       );
     }
 
-    if (oldVersion < 5) {
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS listas_compra (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          proveedor TEXT NOT NULL,
-          fecha TEXT NOT NULL,
-          estado TEXT NOT NULL DEFAULT 'pendiente'
-        )
-      ''');
+if (oldVersion < 5) {
+  await db.execute('''
+    CREATE TABLE IF NOT EXISTS listas_compra (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      proveedor TEXT NOT NULL,
+      fecha TEXT NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'pendiente'
+    )
+  ''');
 
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS items_lista_compra (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          lista_id INTEGER NOT NULL,
-          producto_id INTEGER,
-          producto_desc TEXT NOT NULL,
-          proveedor TEXT,
-          cantidad INTEGER NOT NULL DEFAULT 0,
-          comprado INTEGER NOT NULL DEFAULT 0,
-          FOREIGN KEY (lista_id) REFERENCES listas_compra(id)
-        )
-      ''');
-    }
+  await db.execute('''
+    CREATE TABLE IF NOT EXISTS items_lista_compra (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lista_id INTEGER NOT NULL,
+      producto_id INTEGER,
+      producto_desc TEXT NOT NULL,
+      proveedor TEXT,
+      cantidad INTEGER NOT NULL DEFAULT 0,
+      comprado INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (lista_id) REFERENCES listas_compra(id)
+    )
+  ''');
+}
+
+if (oldVersion < 6) {
+  await db.execute(
+    "ALTER TABLE productos ADD COLUMN unidad_medida TEXT NOT NULL DEFAULT 'unidad'",
+  );
+}
   },
 );
 }
 
-  static Future<List<Producto>> buscar(String query,
+    static Future<List<Producto>> buscar(String query,
       {int limit = 60, int offset = 0}) async {
     final database = await db;
-    final q = '%$query%';
+
+    final soloCodigo = query.startsWith('#');
+    final termino = soloCodigo ? query.substring(1).trim() : query.trim();
+
+    if (termino.isEmpty) return [];
+
+    final q = '%$termino%';
+
     final rows = await database.query(
       'productos',
-      where: 'desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
-      whereArgs: [q, q, q, q],
+      where: soloCodigo
+          ? 'codigo LIKE ?'
+          : 'desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
+      whereArgs: soloCodigo ? [q] : [q, q, q, q],
       orderBy: 'desc COLLATE NOCASE',
       limit: limit,
       offset: offset,
     );
+
     return rows.map(Producto.fromMap).toList();
   }
 
   static Future<int> contar({String? query}) async {
     final database = await db;
+
     if (query == null || query.isEmpty) {
-      final result = await database.rawQuery('SELECT COUNT(*) as c FROM productos');
+      final result =
+          await database.rawQuery('SELECT COUNT(*) as c FROM productos');
       return result.first['c'] as int;
     }
-    final q = '%$query%';
-    final result = await database.rawQuery(
-      'SELECT COUNT(*) as c FROM productos WHERE desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
-      [q, q, q, q],
-    );
+
+    final soloCodigo = query.startsWith('#');
+    final termino = soloCodigo ? query.substring(1).trim() : query.trim();
+
+    if (termino.isEmpty) return 0;
+
+    final q = '%$termino%';
+
+    final result = soloCodigo
+        ? await database.rawQuery(
+            'SELECT COUNT(*) as c FROM productos WHERE codigo LIKE ?',
+            [q],
+          )
+        : await database.rawQuery(
+            'SELECT COUNT(*) as c FROM productos WHERE desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
+            [q, q, q, q],
+          );
+
     return result.first['c'] as int;
   }
+  
 
   static Future<Producto?> buscarPorBarra(String barra) async {
     final database = await db;
@@ -519,7 +577,7 @@ class DatabaseService {
 
   static Future<void> ajustarStock(
     int productoId,
-    int delta, {
+    double delta, {
     required String tipo,
     required String motivo,
     required String productoDesc,
@@ -662,7 +720,7 @@ static Future<int> crearListaCompra(String proveedor) async {
   static Future<void> agregarItemListaCompra({
     required int listaId,
     required Producto producto,
-    required int cantidad,
+    required double cantidad,
   }) async {
     final database = await db;
     await database.insert('items_lista_compra', {
@@ -676,20 +734,23 @@ static Future<int> crearListaCompra(String proveedor) async {
   }
 
   // CONSULTAR PRODUCTOS DE UNA LISTA
-  static Future<List<Map<String, dynamic>>> obtenerItemsListaCompra(
-      int listaId) async {
-    final database = await db;
-    return database.query(
-      'items_lista_compra',
-      where: 'lista_id = ?',
-      whereArgs: [listaId],
-      orderBy: 'producto_desc COLLATE NOCASE',
-    );
-  }
+static Future<List<Map<String, dynamic>>> obtenerItemsListaCompra(
+    int listaId) async {
+  final database = await db;
 
+  return database.rawQuery('''
+    SELECT
+      i.*,
+      COALESCE(p.unidad_medida, 'unidad') AS unidad_medida
+    FROM items_lista_compra i
+    LEFT JOIN productos p ON p.id = i.producto_id
+    WHERE i.lista_id = ?
+    ORDER BY i.producto_desc COLLATE NOCASE
+  ''', [listaId]);
+}
   // MODIFICAR CANTIDAD
   static Future<void> actualizarCantidadItemListaCompra(
-      int itemId, int cantidad) async {
+      int itemId, double cantidad) async {
     final database = await db;
     await database.update(
       'items_lista_compra',
@@ -750,33 +811,32 @@ List<Producto> _parsearArchivo(_ParseArgs args) {
           final stockVal = row.length > 7 ? row[7]?.value : null;
           final stockMinVal = row.length > 8 ? row[8]?.value : null;
           final stockObjVal = row.length > 9 ? row[9]?.value : null;
-          final stockRaw = stockVal is IntCellValue
-              ? stockVal.value
-              : stockVal is DoubleCellValue
-                  ? stockVal.value.toInt()
-                  : int.tryParse(stockVal?.toString() ?? '') ?? 0;
-          final stockMinRaw = stockMinVal is IntCellValue
-              ? stockMinVal.value
-              : stockMinVal is DoubleCellValue
-                  ? stockMinVal.value.toInt()
-                  : int.tryParse(stockMinVal?.toString() ?? '') ?? 0;
-             final stockObjRaw = stockObjVal is IntCellValue
-    ? stockObjVal.value
-    : stockObjVal is DoubleCellValue
-        ? stockObjVal.value.toInt()
-        : int.tryParse(stockObjVal?.toString() ?? '') ?? 0;     
-          productos.add(Producto(
-            codigo: row[0]?.value?.toString() ?? '',
-            barra: row[1]?.value?.toString() ?? '',
-            desc: desc,
-            marca: row[3]?.value?.toString() ?? '',
-            mayor: (row[4]?.value?.toString() ?? '0,00').replaceAll('.', ','),
-            minor: (row[5]?.value?.toString() ?? '0,00').replaceAll('.', ','),
-            prov: row.length > 6 ? row[6]?.value?.toString() ?? '' : '',
-            stock: stockRaw,
-            stockObjetivo: stockObjRaw,
-            stockMinimo: stockMinRaw,
-          ));
+final stockRaw = double.tryParse(
+  stockVal?.toString().replaceAll(',', '.') ?? '',
+) ?? 0.0;
+
+final stockMinRaw = double.tryParse(
+  stockMinVal?.toString().replaceAll(',', '.') ?? '',
+) ?? 0.0;
+
+final stockObjRaw = double.tryParse(
+  stockObjVal?.toString().replaceAll(',', '.') ?? '',
+) ?? 0.0;
+productos.add(Producto(
+  codigo: row[0]?.value?.toString() ?? '',
+  barra: row[1]?.value?.toString() ?? '',
+  desc: desc,
+  marca: row[3]?.value?.toString() ?? '',
+  mayor: (row[4]?.value?.toString() ?? '0,00').replaceAll('.', ','),
+  minor: (row[5]?.value?.toString() ?? '0,00').replaceAll('.', ','),
+  prov: row.length > 6 ? row[6]?.value?.toString() ?? '' : '',
+  stock: stockRaw,
+  stockObjetivo: stockObjRaw,
+  stockMinimo: stockMinRaw,
+  unidadMedida: row.length > 10
+      ? row[10]?.value?.toString() ?? 'unidad'
+      : 'unidad',
+));
         }
       }
       break;
@@ -1228,6 +1288,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
         TextCellValue('STOCK'),
         TextCellValue('STOCK OBJETIVO'),
         TextCellValue('STOCK MINIMO'),
+        TextCellValue('UNIDAD DE MEDIDA'),
       ]);
 
       for (final prod in todos) {
@@ -1239,9 +1300,10 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           TextCellValue(prod.mayor),
           TextCellValue(prod.minor),
           TextCellValue(prod.prov),
-          TextCellValue(prod.stock.toString()),
-          TextCellValue(prod.stockObjetivo.toString()),
-          TextCellValue(prod.stockMinimo.toString()),
+          DoubleCellValue(prod.stock),
+DoubleCellValue(prod.stockObjetivo),
+DoubleCellValue(prod.stockMinimo),
+TextCellValue(prod.unidadMedida),
         ]);
       }
 
@@ -1330,7 +1392,9 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
             const SizedBox(height: 16),
             TextField(
               controller: cantCtrl,
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(
+  decimal: true,
+),
               autofocus: true,
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
@@ -1348,7 +1412,9 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
           ),
           ElevatedButton.icon(
             onPressed: () {
-              final cantidad = int.tryParse(cantCtrl.text) ?? 1;
+             final cantidad = double.tryParse(
+  cantCtrl.text.trim().replaceAll(',', '.'),
+) ?? 1.0;
               if (cantidad > 0) {
                 setState(() {
                   final index =
@@ -1451,6 +1517,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
 
   void _abrirFormulario({Producto? existente, String? barraPrecargada}) {
     final esNuevo = existente == null;
+    String unidadSeleccionada = existente?.unidadMedida ?? 'unidad';
     final controllers = {
       'BARRA': TextEditingController(text: barraPrecargada ?? existente?.barra ?? ''),
       'DESC': TextEditingController(text: existente?.desc ?? ''),
@@ -1458,9 +1525,15 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
       'MAYOR': TextEditingController(text: existente?.mayor ?? ''),
       'MINOR': TextEditingController(text: existente?.minor ?? ''),
       'PROV': TextEditingController(text: existente?.prov ?? ''),
-      'STOCK': TextEditingController(text: existente?.stock.toString() ?? '0'),
-      'STOCK_MIN': TextEditingController(text: existente?.stockMinimo.toString() ?? '0'),
-      'STOCK_OBJ': TextEditingController(text: existente?.stockObjetivo.toString() ?? '0'),
+      'STOCK': TextEditingController(
+  text: formatearCantidad(existente?.stock ?? 0),
+),
+'STOCK_MIN': TextEditingController(
+  text: formatearCantidad(existente?.stockMinimo ?? 0),
+),
+'STOCK_OBJ': TextEditingController(
+  text: formatearCantidad(existente?.stockObjetivo ?? 0),
+),
     };
     final nodes = List.generate(9, (_) => FocusNode());
 
@@ -1547,6 +1620,28 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                   _campoForm(controllers['MAYOR']!, nodes[3], nodes[4], 'Precio mayorista', isNum: true, esDecimal: true),
                   _campoForm(controllers['MINOR']!, nodes[4], nodes[5], 'Precio minorista', isNum: true, esDecimal: true),
                   _campoForm(controllers['PROV']!, nodes[5], nodes[6], 'Proveedor'),
+                  DropdownButtonFormField<String>(
+  initialValue: unidadSeleccionada,
+  decoration: const InputDecoration(
+    labelText: 'Unidad de medida',
+    border: OutlineInputBorder(),
+  ),
+  items: const [
+    DropdownMenuItem(value: 'unidad', child: Text('Unidad')),
+    DropdownMenuItem(value: 'kg', child: Text('Kilogramo (kg)')),
+    DropdownMenuItem(value: 'g', child: Text('Gramo (g)')),
+    DropdownMenuItem(value: 'litro', child: Text('Litro (L)')),
+    DropdownMenuItem(value: 'ml', child: Text('Mililitro (ml)')),
+    DropdownMenuItem(value: 'metro', child: Text('Metro (m)')),
+    DropdownMenuItem(value: 'cm', child: Text('Centímetro (cm)')),
+  ],
+  onChanged: (valor) {
+    if (valor != null) {
+      unidadSeleccionada = valor;
+    }
+  },
+),
+const SizedBox(height: 8),
                   _campoForm(controllers['STOCK']!, nodes[6], nodes[7], 'Stock actual', isNum: true),
                  _campoForm(controllers['STOCK_OBJ']!, nodes[8], null, 'Stock objetivo', isNum: true),
                   _campoForm(controllers['STOCK_MIN']!, nodes[7], null, 'Stock mínimo', isNum: true),
@@ -1565,9 +1660,15 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                 onPressed: () async {
                   final mayorStr = controllers['MAYOR']!.text.replaceAll(',', '.');
                   final minorStr = controllers['MINOR']!.text.replaceAll(',', '.');
-                  final stockActual = int.tryParse(controllers['STOCK']!.text.trim());
-                  final stockObjetivo = int.tryParse(controllers['STOCK_OBJ']!.text.trim());
-                  final stockMinimo = int.tryParse(controllers['STOCK_MIN']!.text.trim());
+                  final stockActual = double.tryParse(
+  controllers['STOCK']!.text.trim().replaceAll(',', '.'),
+);
+final stockObjetivo = double.tryParse(
+  controllers['STOCK_OBJ']!.text.trim().replaceAll(',', '.'),
+);
+final stockMinimo = double.tryParse(
+  controllers['STOCK_MIN']!.text.trim().replaceAll(',', '.'),
+);
                   if (double.tryParse(mayorStr) == null ||
                       double.tryParse(minorStr) == null) {
                     _notificar('Los precios deben ser números válidos. Revisá los valores dictados.');
@@ -1581,7 +1682,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
     stockObjetivo < 0 ||
     (stockObjetivo > 0 && stockObjetivo <= stockMinimo)) {
   _notificar(
-    'Revisá los stocks: deben ser enteros no negativos. '
+    'Revisá los stocks: deben ser números no negativos. '
     'El objetivo debe ser mayor al mínimo o quedar en cero.',
   );
   return;
@@ -1601,6 +1702,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                     stock: stockActual,
                     stockObjetivo: stockObjetivo,
                     stockMinimo: stockMinimo,
+                    unidadMedida: unidadSeleccionada,
                   );
 
                   if (esNuevo) {
@@ -2284,7 +2386,9 @@ class _StockPageState extends State<StockPage>
             const SizedBox(height: 12),
             TextField(
               controller: cantCtrl,
-              keyboardType: TextInputType.number,
+              keyboardType: const TextInputType.numberWithOptions(
+  decimal: true,
+),
               autofocus: true,
               decoration: const InputDecoration(
                   labelText: 'Cantidad a ingresar',
@@ -2304,7 +2408,9 @@ class _StockPageState extends State<StockPage>
               child: const Text('Cancelar')),
           ElevatedButton.icon(
             onPressed: () async {
-              final cantidad = int.tryParse(cantCtrl.text) ?? 0;
+              final cantidad = double.tryParse(
+  cantCtrl.text.trim().replaceAll(',', '.'),
+) ?? 0.0;
               if (cantidad > 0 && prod.id != null) {
                 await DatabaseService.ajustarStock(
                   prod.id!,
@@ -2328,7 +2434,9 @@ class _StockPageState extends State<StockPage>
   }
 
   Future<void> _registrarAjuste(Producto prod) async {
-    final cantCtrl = TextEditingController(text: prod.stock.toString());
+    final cantCtrl = TextEditingController(
+  text: formatearCantidad(prod.stock),
+);
     final motivoCtrl = TextEditingController(text: 'Ajuste de inventario');
 
     await showDialog(
@@ -2365,7 +2473,9 @@ class _StockPageState extends State<StockPage>
               child: const Text('Cancelar')),
           ElevatedButton.icon(
             onPressed: () async {
-              final nuevoStock = int.tryParse(cantCtrl.text) ?? 0;
+              final nuevoStock = double.tryParse(
+  cantCtrl.text.trim().replaceAll(',', '.'),
+) ?? 0.0;
               if (prod.id != null) {
                 final delta = nuevoStock - prod.stock;
                 await DatabaseService.ajustarStock(
@@ -2586,10 +2696,10 @@ class _ListaComprasPageState extends State<ListaComprasPage> {
 
   String? _proveedorSeleccionado;
   final Set<int> _seleccionados = {};
-final Map<int, int> _cantidades = {};
+final Map<int, double> _cantidades = {};
 
 final Map<int, Producto> _productosAgregados = {};
-final Map<int, int> _cantidadesAgregadas = {};
+final Map<int, double> _cantidadesAgregadas = {};
 final Map<int, TextEditingController> _controladoresCantidad = {};
 
 bool _guardando = false;
@@ -2625,13 +2735,13 @@ bool _guardando = false;
   });
 }
 
-  int _cantidadSugerida(Producto producto) {
-    if (producto.stockObjetivo > 0) {
-      final sugerida = producto.stockObjetivo - producto.stock;
-      return sugerida > 0 ? sugerida : 1;
-    }
-    return 1;
+ double _cantidadSugerida(Producto producto) {
+  if (producto.stockObjetivo > 0) {
+    final sugerida = producto.stockObjetivo - producto.stock;
+    return sugerida > 0 ? sugerida : 1.0;
   }
+  return 1.0;
+}
 TextEditingController _controladorCantidad(
   int id,
   Producto producto,
@@ -2639,7 +2749,9 @@ TextEditingController _controladorCantidad(
   return _controladoresCantidad.putIfAbsent(
     id,
     () => TextEditingController(
-      text: '${_cantidades[id] ?? _cantidadSugerida(producto)}',
+      text: formatearCantidad(
+        _cantidades[id] ?? _cantidadSugerida(producto),
+      ),
     ),
   );
 }
@@ -2661,9 +2773,12 @@ TextEditingController _controladorCantidad(
           continue;
         }
 
-        final cantidad = int.tryParse(
-  _controladoresCantidad[id]?.text ?? '${_cantidades[id] ?? 1}',
-) ?? 0;
+       final cantidad = double.tryParse(
+  (_controladoresCantidad[id]?.text ??
+          formatearCantidad(_cantidades[id] ?? 1.0))
+      .trim()
+      .replaceAll(',', '.'),
+) ?? 0.0;
 
         if (cantidad <= 0) continue;
 
@@ -2703,7 +2818,7 @@ Future<void> _guardarLista() async {
       await DatabaseService.agregarItemListaCompra(
         listaId: listaId,
         producto: entry.value,
-        cantidad: _cantidadesAgregadas[entry.key] ?? 1,
+        cantidad: _cantidadesAgregadas[entry.key] ?? 1.0,
       );
     }
 
@@ -2808,15 +2923,26 @@ Future<void> _guardarLista() async {
                 pw.Text('Proveedor: $proveedor'),
                 pw.Text('Fecha: $fecha'),
                 pw.SizedBox(height: 20),
-                pw.TableHelper.fromTextArray(
-                  headers: ['PRODUCTO', 'CANTIDAD'],
-                  data: items.map((item) {
-                    return [
-                      item['producto_desc']?.toString() ?? '',
-                      item['cantidad']?.toString() ?? '0',
-                    ];
-                  }).toList(),
-                ),
+               pw.TableHelper.fromTextArray(
+  headers: ['PRODUCTO', 'CANTIDAD'],
+  data: items.map((item) {
+    final cantidad = formatearCantidad(
+      (item['cantidad'] as num?)?.toDouble() ??
+          double.tryParse(
+            item['cantidad']?.toString().replaceAll(',', '.') ?? '',
+          ) ??
+          0.0,
+    );
+
+    final unidad =
+        item['unidad_medida']?.toString() ?? 'unidad';
+
+    return [
+      item['producto_desc']?.toString() ?? '',
+      '$cantidad $unidad',
+    ];
+  }).toList(),
+),
               ],
             );
           },
@@ -2865,7 +2991,8 @@ void dispose() {
         backgroundColor: _kRojo,
         foregroundColor: Colors.white,
       ),
-      body: Padding(
+      body: SafeArea(
+  child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2969,7 +3096,7 @@ if (_productosAgregados.isNotEmpty) ...[
                 children: [
                   Expanded(child: Text(entry.value.desc)),
                   Text(
-                    'x $cantidad',
+                    '${formatearCantidad(cantidad)} ${entry.value.unidadMedida}',
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                     ),
@@ -3050,10 +3177,10 @@ const SizedBox(height: 8),
                                     ),
                                   ),
                                   subtitle: Text(
-                                    'Stock: ${producto.stock}  |  '
-                                    'Mínimo: ${producto.stockMinimo}  |  '
-                                    'Objetivo: ${producto.stockObjetivo}',
-                                  ),
+  'Stock: ${formatearCantidad(producto.stock)}  |  '
+  'Mínimo: ${formatearCantidad(producto.stockMinimo)}  |  '
+  'Objetivo: ${formatearCantidad(producto.stockObjetivo)}',
+),
                                   onChanged: (valor) {
                                     setState(() {
                                       if (valor == true) {
@@ -3097,7 +3224,9 @@ const SizedBox(height: 8),
                                               isDense: true,
                                             ),
                                            onChanged: (valor) {
-  final cantidad = int.tryParse(valor);
+  final cantidad = double.tryParse(
+    valor.trim().replaceAll(',', '.'),
+  );
 
   if (cantidad != null && cantidad > 0) {
     _cantidades[id] = cantidad;
@@ -3142,6 +3271,7 @@ SizedBox(
 ], // Cierra children de Column
 ), // Cierra Column
 ), // Cierra Padding
+), // Cierra SafeArea
 ); // Cierra Scaffold
 } // Cierra build
 } // Cierra _ListaComprasPageState
@@ -3217,12 +3347,22 @@ Future<void> _compartirPdfHistorial(
             pw.SizedBox(height: 20),
             pw.TableHelper.fromTextArray(
               headers: ['PRODUCTO', 'CANTIDAD'],
-              data: items.map((item) {
-                return [
-                  item['producto_desc']?.toString() ?? '',
-                  item['cantidad']?.toString() ?? '0',
-                ];
-              }).toList(),
+            data: items.map((item) {
+  final cantidad = formatearCantidad(
+    (item['cantidad'] as num?)?.toDouble() ??
+        double.tryParse(
+          item['cantidad']?.toString().replaceAll(',', '.') ?? '',
+        ) ??
+        0.0,
+  );
+
+  final unidad = item['unidad_medida']?.toString() ?? 'unidad';
+
+  return [
+    item['producto_desc']?.toString() ?? '',
+    '$cantidad $unidad',
+  ];
+}).toList(),
             ),
           ],
         ),
@@ -3302,12 +3442,18 @@ Future<void> _compartirPdfHistorial(
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(item['producto_desc'].toString()),
-                      trailing: Text(
-                        'x ${item['cantidad']}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                   trailing: Text(
+  'x ${formatearCantidad(
+    (item['cantidad'] as num?)?.toDouble() ??
+        double.tryParse(
+          item['cantidad']?.toString().replaceAll(',', '.') ?? '',
+        ) ??
+        0.0,
+  )} ${item['unidad_medida']?.toString() ?? 'unidad'}',
+  style: const TextStyle(
+    fontWeight: FontWeight.bold,
+  ),
+),
                     );
                   },
                 ),
