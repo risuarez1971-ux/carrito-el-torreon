@@ -1,0 +1,3 @@
+{
+  "install": "flutter pub get && npm install --no-audit --no-fund"
+}
