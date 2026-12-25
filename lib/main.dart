@@ -219,29 +219,71 @@ class DatabaseService {
   static Future<List<Producto>> buscar(String query,
       {int limit = 60, int offset = 0}) async {
     final database = await db;
-    final q = '%$query%';
+
+    final soloCodigo = query.startsWith('#');
+    final soloProveedor = query.startsWith('@');
+
+    final termino = (soloCodigo || soloProveedor)
+        ? query.substring(1).trim()
+        : query.trim();
+
+    if (termino.isEmpty) return [];
+
+    final q = '%$termino%';
+
     final rows = await database.query(
       'productos',
-      where: 'desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
-      whereArgs: [q, q, q, q],
+      where: soloCodigo
+          ? 'codigo LIKE ?'
+          : soloProveedor
+              ? 'prov LIKE ?'
+              : 'desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
+      whereArgs: soloCodigo || soloProveedor
+          ? [q]
+          : [q, q, q, q],
       orderBy: 'desc COLLATE NOCASE',
       limit: limit,
       offset: offset,
     );
+
     return rows.map(Producto.fromMap).toList();
   }
 
   static Future<int> contar({String? query}) async {
     final database = await db;
+
     if (query == null || query.isEmpty) {
-      final result = await database.rawQuery('SELECT COUNT(*) as c FROM productos');
+      final result =
+          await database.rawQuery('SELECT COUNT(*) as c FROM productos');
       return result.first['c'] as int;
     }
-    final q = '%$query%';
-    final result = await database.rawQuery(
-      'SELECT COUNT(*) as c FROM productos WHERE desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
-      [q, q, q, q],
-    );
+
+    final soloCodigo = query.startsWith('#');
+    final soloProveedor = query.startsWith('@');
+
+    final termino = (soloCodigo || soloProveedor)
+        ? query.substring(1).trim()
+        : query.trim();
+
+    if (termino.isEmpty) return 0;
+
+    final q = '%$termino%';
+
+    final result = soloCodigo
+        ? await database.rawQuery(
+            'SELECT COUNT(*) as c FROM productos WHERE codigo LIKE ?',
+            [q],
+          )
+        : soloProveedor
+            ? await database.rawQuery(
+                'SELECT COUNT(*) as c FROM productos WHERE prov LIKE ?',
+                [q],
+              )
+            : await database.rawQuery(
+                'SELECT COUNT(*) as c FROM productos WHERE desc LIKE ? OR barra LIKE ? OR codigo LIKE ? OR marca LIKE ?',
+                [q, q, q, q],
+              );
+
     return result.first['c'] as int;
   }
 
@@ -470,6 +512,7 @@ const _kVerde = Colors.green;
 
 void main() {
   runApp(const MaterialApp(
+    title: 'Carrito Búsqueda Mejorada',
     home: ListaPreciosApp(),
     debugShowCheckedModeBanner: false,
   ));
@@ -891,7 +934,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
 
     final Future<String> codigoFuturo = esNuevo
         ? DatabaseService.proximoCodigo()
-        : Future.value(existente?.codigo ?? '');
+        : Future.value(existente.codigo);
 
     showDialog(
       context: context,
@@ -994,7 +1037,7 @@ class _ListaPreciosAppState extends State<ListaPreciosApp> {
                     id: existente?.id,
                     codigo: esNuevo
                         ? await DatabaseService.proximoCodigo()
-                        : existente?.codigo ?? '',
+                        : existente.codigo,
                     barra: controllers['BARRA']!.text.trim(),
                     desc: controllers['DESC']!.text.trim(),
                     marca: controllers['MARCA']!.text.trim(),

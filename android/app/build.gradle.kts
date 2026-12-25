@@ -20,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.carrito_el_torreon"
+        applicationId = "com.example.carrito_busqueda_mejorada"
         
         // CAMBIO IMPORTANTE: 
         // Se define 21 como mínimo para compatibilidad con la cámara y SQLite.
